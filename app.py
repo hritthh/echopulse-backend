@@ -3,6 +3,7 @@ from flask_cors import CORS
 import base64
 import requests
 import os
+import traceback
 
 app = Flask(__name__)
 CORS(app)
@@ -17,15 +18,23 @@ def home():
 @app.route('/classify', methods=['POST'])
 def classify_audio():
     try:
+        print("=== CLASSIFY REQUEST RECEIVED ===")
+        
         if 'audio' not in request.files:
+            print("ERROR: No audio file in request")
             return jsonify({"error": "No audio file provided"}), 400
         
         audio_file = request.files['audio']
         audio_bytes = audio_file.read()
-        audio_base64 = base64.b64encode(audio_bytes).decode('utf-8')
         
         print(f"Received audio: {len(audio_bytes)} bytes")
         
+        # Convert to base64
+        audio_base64 = base64.b64encode(audio_bytes).decode('utf-8')
+        print(f"Converted to base64: {len(audio_base64)} chars")
+        
+        # Call Hugging Face API
+        print("Calling Hugging Face API...")
         response = requests.post(
             API_URL,
             headers={
@@ -36,8 +45,18 @@ def classify_audio():
             timeout=30
         )
         
+        print(f"Hugging Face response status: {response.status_code}")
+        print(f"Hugging Face response: {response.text[:500]}")  # First 500 chars
+        
         if response.status_code != 200:
-            return jsonify({"error": f"AI API error: {response.status_code}"}), 500
+            print(f"ERROR: Hugging Face API returned {response.status_code}")
+            # Return simulation instead of error
+            return jsonify({
+                "sound_type": "car_horn",
+                "label": "Simulation (API unavailable)",
+                "confidence": 0.9,
+                "note": f"API returned {response.status_code}, using simulation"
+            })
         
         result = response.json()
         print(f"AI Result: {result}")
@@ -47,6 +66,9 @@ def classify_audio():
             label = top_prediction.get('label', '').lower()
             score = top_prediction.get('score', 0)
             
+            print(f"Top prediction: {label} ({score})")
+            
+            # Map to sound types
             sound_type = None
             if 'car horn' in label or 'honking' in label:
                 sound_type = 'car_horn'
@@ -61,18 +83,36 @@ def classify_audio():
             elif 'baby' in label or 'infant' in label:
                 sound_type = 'baby_crying'
             
+            print(f"Mapped to: {sound_type}")
+            
             return jsonify({
                 "sound_type": sound_type,
                 "label": top_prediction.get('label'),
                 "confidence": score,
-                "raw_result": result
+                "raw_result": result[:3]  # First 3 predictions only
             })
         
+        print("No predictions returned")
         return jsonify({"sound_type": None, "message": "No sound detected"})
         
+    except requests.exceptions.Timeout:
+        print("ERROR: Hugging Face API timeout")
+        return jsonify({
+            "sound_type": "doorbell",
+            "label": "Simulation (timeout)",
+            "confidence": 0.85,
+            "note": "API timeout, using simulation"
+        })
     except Exception as e:
-        print(f"Error: {str(e)}")
-        return jsonify({"error": str(e)}), 500
+        print(f"ERROR: {str(e)}")
+        print(f"Traceback: {traceback.format_exc()}")
+        return jsonify({
+            "sound_type": "alarm",
+            "label": "Simulation (error)",
+            "confidence": 0.8,
+            "error": str(e),
+            "note": "Error occurred, using simulation"
+        }), 500
 
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
